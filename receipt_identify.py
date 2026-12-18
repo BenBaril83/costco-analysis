@@ -101,9 +101,11 @@ class Identified:
     brand: str
     category: str
     expanded_description: str
-    source: str               # "catalog" | "rule" | "guess"
+    source: str               # "catalog" | "lookup" | "rule" | "guess"
     low_confidence: bool
     reason: str = ""
+    matched_text: str = ""    # upper-case text the keyword rule matched on (for the vague check)
+    product_name: str = ""    # official name from the optional costco.ca lookup
 
 
 class ItemCatalog:
@@ -124,6 +126,8 @@ class ItemCatalog:
             "generic_name": ident.generic_name, "brand": ident.brand, "category": ident.category,
             "low_confidence": ident.low_confidence, "learned_from": ident.expanded_description,
         }
+        if ident.product_name:
+            self.entries[ident.item_number]["product_name"] = ident.product_name
         self.dirty = True
 
     def save(self):
@@ -154,7 +158,16 @@ def find_brand(description: str) -> str:
     return ""
 
 
-def identify(item_number: str, description: str, tax_code: str, catalog: ItemCatalog = None) -> Identified:
+def _match_rule(text: str):
+    for rx, name, cat, vague in COMPILED_RULES:
+        if rx.search(text):
+            return rx, name, cat
+    return None
+
+
+def identify(item_number: str, description: str, tax_code: str, catalog: ItemCatalog = None,
+             product_name: str = "") -> Identified:
+    """product_name: official costco.ca name from the optional lookup, tried before the abbreviated description."""
     expanded = expand(description)
     brand = find_brand(description)
 
@@ -163,23 +176,36 @@ def identify(item_number: str, description: str, tax_code: str, catalog: ItemCat
                           hit["category"], expanded, "catalog", hit.get("low_confidence", False),
                           "item number found in local catalog")
 
-    up = description.upper()
-    for rx, name, cat, vague in COMPILED_RULES:
-        if rx.search(up):
-            # Tax code is a sanity check: a zero-rated (N) line can't be a taxable category.
-            # The reverse isn't flagged: snacks/prepared food are taxable, so B/2 on food is plausible.
-            conflict = tax_code == "N" and cat in TAXABLE_CATEGORIES
-            return Identified(item_number, name, name, brand, cat, expanded, "rule", conflict,
-                              f"matched /{rx.pattern[:30]}/" + ("; tax code disagrees" if conflict else ""))
+    # Tax code is a sanity check: a zero-rated (N) line can't be a taxable category.
+    # The reverse isn't flagged: snacks/prepared food are taxable, so B/2 on food is plausible.
+    def conflicts(cat):
+        return tax_code == "N" and cat in TAXABLE_CATEGORIES
 
-    # Fallback: guess from the tax code, name from the expanded description.
+    if product_name and (m := _match_rule(product_name.upper())):
+        rx, name, cat = m
+        # The official name usually starts with the brand ("Nellie's Dish Cubed ..."), so use it
+        # when the abbreviation table doesn't know one.
+        brand = brand or product_name.split()[0].strip(",")
+        return Identified(item_number, name, name, brand, cat, expanded, "lookup", conflicts(cat),
+                          f"costco.ca name matched /{rx.pattern[:30]}/", product_name.upper(), product_name)
+
+    if m := _match_rule(description.upper()):
+        rx, name, cat = m
+        return Identified(item_number, name, name, brand, cat, expanded, "rule", conflicts(cat),
+                          f"matched /{rx.pattern[:30]}/" + ("; tax code disagrees" if conflicts(cat) else ""),
+                          description.upper(), product_name)
+
+    # Fallback: guess from the tax code. With a lookup name, use its first words as the display name.
     cat = "Pantry & Breakfast" if tax_code == "N" else "Household & Paper"
-    return Identified(item_number, expanded, expanded, brand, cat, expanded, "guess", True,
-                      f"no rule matched; category guessed from tax code {tax_code}")
+    label = " ".join(product_name.replace(",", " ").split()[:4]) if product_name else expanded
+    return Identified(item_number, label, label, brand, cat, expanded, "guess", True,
+                      f"no rule matched; category guessed from tax code {tax_code}",
+                      description.upper(), product_name)
 
 
 def _vague(ident: Identified) -> bool:
-    return any(rx.search(ident.expanded_description.upper()) and v
+    text = ident.matched_text or ident.expanded_description.upper()
+    return any(rx.search(text) and v
                for rx, n, c, v in COMPILED_RULES if n == ident.generic_name)
 
 

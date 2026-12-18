@@ -11,6 +11,7 @@ from pathlib import Path
 from order_store import JsonOrderStore
 from process_receipt import build_order
 from receipt_identify import ItemCatalog
+from product_lookup import ProductLookupError, lookup_products
 from receipt_parser import parse_receipt, validate
 
 RECEIPT = """\
@@ -122,6 +123,64 @@ class PipelineTest(unittest.TestCase):
             got = store.get("21133401100522303241037")
             self.assertEqual(got["subtotal"], "231.52")
             self.assertEqual(len(got["items"]), 12)
+
+
+UNKNOWN = "1894772 NELLIES DSHW 21.99 2\nSUBTOTAL 21.99\nTOTAL NUMBER OF ITEMS SOLD 1\n"
+
+
+class LookupTest(unittest.TestCase):
+    def build(self, lookup):
+        d = tempfile.mkdtemp()
+        cat = ItemCatalog(Path(d) / "cat.json")
+        order, _ = build_order(UNKNOWN, "r.txt", cat, lookup)
+        return order.items[0], cat
+
+    def test_lookup_name_identifies_unknown_item_and_is_learned(self):
+        item, cat = self.build(lambda nums: {"1894772": "Nellie's Dish Cubed Dishwasher Detergent, 128 count"})
+        self.assertEqual((item.source, item.low_confidence), ("lookup", False))
+        self.assertEqual(item.category, "Household & Paper")
+        self.assertEqual(item.name, "Nellie's Cleaning Supplies")
+        self.assertIn("product_name", cat.entries["1894772"])
+
+    def test_without_lookup_it_is_a_flagged_guess(self):
+        item, cat = self.build(None)
+        self.assertEqual((item.source, item.low_confidence), ("guess", True))
+        self.assertNotIn("1894772", cat.entries)
+
+    def test_lookup_failure_falls_back_to_local(self):
+        def boom(nums):
+            raise ProductLookupError("offline")
+        item, _ = self.build(boom)
+        self.assertEqual(item.source, "guess")
+
+    def test_catalog_hits_are_not_looked_up(self):
+        d = tempfile.mkdtemp()
+        cat = ItemCatalog(Path(d) / "cat.json")
+        build_order(UNKNOWN, "r.txt", cat, lambda n: {"1894772": "Dishwasher Detergent"})
+        calls = []
+        build_order(UNKNOWN, "r.txt", cat, lambda n: calls.append(n) or {})
+        self.assertEqual(calls, [])
+
+    def test_lookup_products_parses_response_and_needs_ids(self):
+        class Resp:
+            def raise_for_status(self): pass
+            def json(self):
+                return {"data": {"products": {"catalogData": [
+                    {"itemNumber": "1894772", "description": {"shortDescription": "Nellie's Dish Cubed"}}]}}}
+
+        class Sess:
+            def __init__(self): self.sent = None
+            def post(self, url, headers, json, timeout):
+                self.sent = json
+                return Resp()
+        import os
+        os.environ["COSTCO_CLIENT_ID"], os.environ["COSTCO_CLIENT_IDENTIFIER"] = "cid", "ident"
+        sess = Sess()
+        self.assertEqual(lookup_products(["1894772"], session=sess), {"1894772": "Nellie's Dish Cubed"})
+        self.assertEqual(sess.sent["variables"]["itemNumbers"], ["1894772"])
+        del os.environ["COSTCO_CLIENT_ID"]
+        with self.assertRaises(ProductLookupError):
+            lookup_products(["1"], session=sess)
 
 
 if __name__ == "__main__":
