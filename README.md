@@ -39,9 +39,15 @@ This project contains scripts to fetch and analyze Costco receipt data using the
 All scripts will automatically load the required credentials from your `.env` file. Make sure to set up all the environment variables before running any scripts.
 
 ```bash
-python fetch_receipts.py
+python fetch_receipts.py                      # everything since 2020-01-01
 python fetch_all_receipt_details.py
+
+# only 2026:
+python fetch_receipts.py --since 2026-01-01
+python fetch_all_receipt_details.py --since 2026-01-01
 ```
+
+`--until YYYY-MM-DD` is also available on `fetch_receipts.py`.
 
 ## CSV Export
 
