@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 from datetime import datetime, timedelta
@@ -147,15 +148,27 @@ def test_single_request():
         return False
 
 
-def main():
+def parse_date(value):
+    return datetime.strptime(value, "%Y-%m-%d")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Fetch Costco receipt lists in quarterly windows.")
+    ap.add_argument("--since", type=parse_date, default=datetime(2020, 1, 1),
+                    help="first day to fetch, YYYY-MM-DD (default: 2020-01-01)")
+    ap.add_argument("--until", type=parse_date, default=None,
+                    help="last day to fetch, YYYY-MM-DD (default: today)")
+    args = ap.parse_args(argv)
+
     # Test single request first
     if not test_single_request():
         print("Exiting due to failed test request.")
         return
 
-    # Define date range - starting with a recent date to test if token is valid
-    start_date = datetime(2020, 1, 1)
-    end_date = datetime.now()
+    start_date = args.since
+    end_date = args.until or datetime.now()
+    if start_date > end_date:
+        ap.error("--since must not be after --until")
 
     # Generate quarterly date ranges
     quarters = generate_quarters(start_date, end_date)

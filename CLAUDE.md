@@ -8,8 +8,8 @@ Install deps and run scripts via `uv` (Python >=3.11):
 
 ```bash
 uv sync                              # install dependencies
-uv run python fetch_receipts.py             # fetch quarterly receipt lists into data/
-uv run python fetch_all_receipt_details.py  # fetch per-receipt details into data/receipts/
+uv run python fetch_receipts.py [--since 2026-01-01] [--until YYYY-MM-DD]  # quarterly receipt lists into data/ (default 2020-01-01 → today)
+uv run python fetch_all_receipt_details.py [--since 2026-01-01]             # per-receipt details into data/receipts/ (--since skips older list files)
 uv run python generate_csv_file.py          # flatten data/receipts/*.json → costco-items.csv
 python -m http.server 8000                  # then open http://localhost:8000/index.html
 ```

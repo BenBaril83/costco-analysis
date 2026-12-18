@@ -10,10 +10,13 @@ This script:
 4. Saves detailed receipts to data/receipts/ directory
 """
 
+import argparse
 import importlib.util
 import json
+import re
 import os
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import List, Set
 
@@ -56,8 +59,14 @@ def get_transaction_barcodes_from_file(filepath: str) -> Set[str]:
     return barcodes
 
 
-def get_all_transaction_barcodes(data_dir: str = "data") -> Set[str]:
-    """Extract all unique transactionBarcode values from all data files."""
+LIST_FILE_RE = re.compile(r"costco_data_(\d{4}-\d{2}-\d{2})_to_(\d{4}-\d{2}-\d{2})\.json$")
+
+
+def get_all_transaction_barcodes(data_dir: str = "data", since: str = None) -> Set[str]:
+    """Extract all unique transactionBarcode values from all data files.
+
+    since: optional YYYY-MM-DD; list files whose window ends before it are skipped.
+    """
     all_barcodes = set()
     data_path = Path(data_dir)
 
@@ -66,6 +75,12 @@ def get_all_transaction_barcodes(data_dir: str = "data") -> Set[str]:
         f for f in data_path.glob("*.json")
         if f.name.startswith("costco_data_") and not f.name.startswith("costco_data_receipt_")
     ]
+
+    if since:
+        def ends_on_or_after(f):
+            m = LIST_FILE_RE.search(f.name)
+            return not m or m.group(2) >= since  # ISO dates compare as strings
+        json_files = [f for f in json_files if ends_on_or_after(f)]
 
     print(f"Processing {len(json_files)} data files...")
 
@@ -165,14 +180,20 @@ def fetch_receipt_details(
     print(f"   • Total processed: {successful_downloads + failed_downloads}")
 
 
-def main():
+def main(argv=None):
     """Main function to orchestrate the receipt fetching process."""
+    ap = argparse.ArgumentParser(description="Fetch full details for every receipt found in the list files.")
+    ap.add_argument("--since", help="only use list files that end on/after this date, YYYY-MM-DD")
+    args = ap.parse_args(argv)
+    if args.since:
+        datetime.strptime(args.since, "%Y-%m-%d")  # fail fast on a bad date
+
     print("🔍 Costco Receipt Details Fetcher")
     print("=" * 50)
 
     # Step 1: Extract all transaction barcodes
     print("\n📂 Step 1: Extracting transaction barcodes from data files...")
-    all_barcodes = get_all_transaction_barcodes()
+    all_barcodes = get_all_transaction_barcodes(since=args.since)
 
     if not all_barcodes:
         print("❌ No transaction barcodes found in data files!")
